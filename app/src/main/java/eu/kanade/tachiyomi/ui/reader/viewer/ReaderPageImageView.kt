@@ -440,7 +440,16 @@ open class ReaderPageImageView @JvmOverloads constructor(
         onScaleChanged?.invoke(newScale)
 
         if (processedSwapAnimator?.isRunning == true) {
-            completeProcessedSwapTransition(notifyLoaded = true)
+            // SubsamplingScaleImageView triggers onScaleChanged() synchronously inside
+            // onTouchEvent()/onDraw() -> sendStateChanged(); deferring avoids recycling
+            // outgoingProcessedView mid-sendStateChanged (nulling vTranslate) or mutating
+            // ViewGroup children mid-dispatchGetDisplayList().
+            val swapView = processedSwapView
+            post {
+                if (processedSwapView === swapView && processedSwapAnimator?.isRunning == true) {
+                    completeProcessedSwapTransition(notifyLoaded = true)
+                }
+            }
         }
 
         // If zooming, dismiss the static overlay immediately to show the zoomable image
@@ -509,13 +518,28 @@ open class ReaderPageImageView @JvmOverloads constructor(
             if (pageView === swapView) {
                 pageView = outgoingView
             }
-            swapView.recycle()
+            // Detach listeners and remove from ViewGroup before recycling: recycle() nulls
+            // vTranslate without clearing onStateChangedListener, which crashes sendStateChanged.
+            swapView.setOnStateChangedListener(null)
+            swapView.setOnImageEventListener(null)
             removeView(swapView)
+            swapView.recycle()
         }
         outgoingView?.alpha = 1f
         outgoingView?.clipBounds = null
         processedSwapView = null
         outgoingProcessedView = null
+    }
+
+    private fun detachAndRemovePageView(view: View?) {
+        if (view is SubsamplingScaleImageView) {
+            view.setOnStateChangedListener(null)
+            view.setOnImageEventListener(null)
+            removeView(view)
+            view.recycle()
+        } else if (view != null) {
+            removeView(view)
+        }
     }
 
     private fun completeProcessedSwapTransition(notifyLoaded: Boolean) {
@@ -533,8 +557,11 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
         outgoingProcessedView?.let { outgoingView ->
             if (outgoingView !== swapView) {
-                outgoingView.recycle()
+                // Detach listeners and remove before recycling (see clearProcessedSwapView).
+                outgoingView.setOnStateChangedListener(null)
+                outgoingView.setOnImageEventListener(null)
                 removeView(outgoingView)
+                outgoingView.recycle()
             }
         }
         processedSwapView = null
@@ -624,39 +651,52 @@ open class ReaderPageImageView @JvmOverloads constructor(
                             landscapeZoom(true)
                         }
 
-                        bringToFront()
-                        bringEnhancementStatusToFront()
-                        pageView = this@apply
-                        val revealStart = processedTransitionStartFraction.coerceIn(0f, 1f)
-                        val revealEnd = processedTransitionEndFraction.coerceIn(revealStart, 1f)
-                        val imageRect = displayedImageRect(this@apply)
-                        val contentLeft = imageRect?.left ?: 0f
-                        val contentWidth = imageRect?.width() ?: width.toFloat()
-                        val viewWidth = width.coerceAtLeast(1)
-                        val clipLeft = (contentLeft + contentWidth * revealStart)
-                            .roundToInt()
-                            .coerceIn(0, viewWidth - 1)
-                        val clipRight = (contentLeft + contentWidth * revealEnd)
-                            .roundToInt()
-                            .coerceIn(clipLeft + 1, viewWidth)
-                        clipBounds = Rect(clipLeft, 0, clipRight, height)
-                        alpha = 0f
-
-                        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
-                            duration = PROCESSED_SWAP_DURATION_MS
-                            interpolator = FastOutSlowInInterpolator()
-                            addUpdateListener { animator ->
-                                alpha = animator.animatedValue as Float
+                        // onReady() runs inside SubsamplingScaleImageView.onDraw(); defer child
+                        // reordering and swap animator start until after dispatchGetDisplayList().
+                        val swapView = this@apply
+                        this@ReaderPageImageView.post {
+                            if (
+                                processedSwapView !== swapView ||
+                                !this@ReaderPageImageView.isAttachedToWindow ||
+                                processedSwapAnimator != null
+                            ) {
+                                return@post
                             }
-                            doOnEnd {
-                                if (processedSwapAnimator === this) {
-                                    processedSwapAnimator = null
-                                    completeProcessedSwapTransition(notifyLoaded = true)
+
+                            swapView.bringToFront()
+                            bringEnhancementStatusToFront()
+                            pageView = swapView
+                            val revealStart = processedTransitionStartFraction.coerceIn(0f, 1f)
+                            val revealEnd = processedTransitionEndFraction.coerceIn(revealStart, 1f)
+                            val imageRect = displayedImageRect(swapView)
+                            val contentLeft = imageRect?.left ?: 0f
+                            val contentWidth = imageRect?.width() ?: swapView.width.toFloat()
+                            val viewWidth = swapView.width.coerceAtLeast(1)
+                            val clipLeft = (contentLeft + contentWidth * revealStart)
+                                .roundToInt()
+                                .coerceIn(0, viewWidth - 1)
+                            val clipRight = (contentLeft + contentWidth * revealEnd)
+                                .roundToInt()
+                                .coerceIn(clipLeft + 1, viewWidth)
+                            swapView.clipBounds = Rect(clipLeft, 0, clipRight, swapView.height)
+                            swapView.alpha = 0f
+
+                            val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+                                duration = PROCESSED_SWAP_DURATION_MS
+                                interpolator = FastOutSlowInInterpolator()
+                                addUpdateListener { animator ->
+                                    swapView.alpha = animator.animatedValue as Float
+                                }
+                                doOnEnd {
+                                    if (processedSwapAnimator === this) {
+                                        processedSwapAnimator = null
+                                        completeProcessedSwapTransition(notifyLoaded = true)
+                                    }
                                 }
                             }
+                            processedSwapAnimator = animator
+                            animator.start()
                         }
-                        processedSwapAnimator = animator
-                        animator.start()
                     }
 
                     override fun onImageLoadError(e: Exception) {
@@ -962,6 +1002,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         hasDisplayedImage = false
         pendingInitialEnhancement = null
         processingJob?.cancel()
+        clearProcessedSwapView()
         currentCachedFile = null
         enhancedRecoveryCount = 0
         originalStreamFn = null
@@ -980,6 +1021,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
         hasDisplayedImage = false
         pendingInitialEnhancement = null
         processingJob?.cancel()
+        clearProcessedSwapView()
         currentCachedFile = null
         enhancedRecoveryCount = 0
         originalStreamFn = streamFn
@@ -1388,7 +1430,8 @@ open class ReaderPageImageView @JvmOverloads constructor(
 
     private fun prepareStripImageView() {
         if (pageView is WebtoonStripImageView) return
-        removeView(pageView)
+        clearProcessedSwapView()
+        detachAndRemovePageView(pageView)
 
         pageView = WebtoonStripImageView(context)
         addView(pageView, MATCH_PARENT, WRAP_CONTENT)
@@ -1435,7 +1478,7 @@ open class ReaderPageImageView @JvmOverloads constructor(
     private fun prepareAnimatedImageView() {
         if (pageView is AppCompatImageView) return
         clearProcessedSwapView()
-        removeView(pageView)
+        detachAndRemovePageView(pageView)
 
         pageView = if (isWebtoon) {
             AppCompatImageView(context)
