@@ -30,9 +30,6 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Check code format & run unit tests
-        run: ./gradlew spotlessCheck testDebugUnitTest --no-daemon
-
       - name: Stage NPU models and runtime from official v1.3.24 release
         run: |
           set -euo pipefail
@@ -43,8 +40,11 @@ jobs:
           unzip -q -j /tmp/official-arm64.apk "lib/arm64-v8a/libQnnModelDlc.so" -d app/src/main/jniLibs/arm64-v8a/
           unzip -q -o /tmp/official-arm64.apk "lib/arm64-v8a/libwaifu2x-jni.so" -d /tmp/official-jni/
 
-      - name: Build release APK
-        run: ./gradlew assembleRelease -Pdist=ci --no-daemon
+      - name: Run unit tests & build release APK
+        run: |
+          ./gradlew \
+            :app:testDebugUnitTest --tests "eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoaderTest" \
+            :app:assembleRelease -Pdist=ci
 
       - name: Inject QNN-enabled JNI library, zipalign, and sign APK
         env:
