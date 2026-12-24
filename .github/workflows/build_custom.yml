@@ -1,0 +1,99 @@
+name: Build Custom APK
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Signed arm64-v8a APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Check code format & run unit tests
+        run: ./gradlew spotlessCheck testDebugUnitTest --no-daemon
+
+      - name: Stage NPU models and runtime from official v1.3.24 release
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 -o /tmp/official-arm64.apk \
+            "https://github.com/HaoweiLi97/mihon_img_upscale/releases/download/v1.3.24/app-arm64-v8a-release.apk"
+          unzip -q -o /tmp/official-arm64.apk "assets/qnn-models/*" "assets/litert-models/*" -d app/src/main/
+          mkdir -p app/src/main/jniLibs/arm64-v8a /tmp/official-jni
+          unzip -q -j /tmp/official-arm64.apk "lib/arm64-v8a/libQnnModelDlc.so" -d app/src/main/jniLibs/arm64-v8a/
+          unzip -q -o /tmp/official-arm64.apk "lib/arm64-v8a/libwaifu2x-jni.so" -d /tmp/official-jni/
+
+      - name: Build release APK
+        run: ./gradlew assembleRelease -Pdist=ci --no-daemon
+
+      - name: Inject QNN-enabled JNI library, zipalign, and sign APK
+        env:
+          CUSTOM_KEYSTORE_B64: ${{ secrets.CUSTOM_KEYSTORE_B64 }}
+          CUSTOM_KEYSTORE_PASS: ${{ secrets.CUSTOM_KEYSTORE_PASS }}
+          CUSTOM_KEY_ALIAS: ${{ secrets.CUSTOM_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          APK_IN="app/build/outputs/apk/release/app-arm64-v8a-release.apk"
+          cp "$APK_IN" /tmp/patched.apk
+          zip -q -d /tmp/patched.apk "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" "META-INF/*.EC" || true
+          (cd /tmp/official-jni && zip -q -r /tmp/patched.apk lib/arm64-v8a/libwaifu2x-jni.so)
+
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/zipalign" -f -p 4 /tmp/patched.apk /tmp/aligned.apk
+
+          if [ -n "${CUSTOM_KEYSTORE_B64:-}" ]; then
+            echo "$CUSTOM_KEYSTORE_B64" | base64 -d > "${RUNNER_TEMP}/custom.p12"
+            KS_PATH="${RUNNER_TEMP}/custom.p12"
+            KS_PASS="${CUSTOM_KEYSTORE_PASS}"
+            KS_ALIAS="${CUSTOM_KEY_ALIAS}"
+          else
+            if [ ! -f "$HOME/.android/debug.keystore" ]; then
+              mkdir -p "$HOME/.android"
+              keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            KS_PATH="$HOME/.android/debug.keystore"
+            KS_PASS="android"
+            KS_ALIAS="androiddebugkey"
+          fi
+
+          OUT_APK="app.mihon.upscale-v1.3.24-custom-arm64-v8a.apk"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KS_PATH" \
+            --ks-key-alias "$KS_ALIAS" \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KS_PASS" \
+            --out "$OUT_APK" \
+            /tmp/aligned.apk
+
+          "$BUILD_TOOLS/apksigner" verify --verbose "$OUT_APK"
+          ls -lh "$OUT_APK"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app.mihon.upscale-custom-arm64-v8a
+          path: app.mihon.upscale-v1.3.24-custom-arm64-v8a.apk
+          if-no-files-found: error
