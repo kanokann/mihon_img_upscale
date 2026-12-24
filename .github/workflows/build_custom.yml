@@ -44,7 +44,7 @@ jobs:
         run: |
           ./gradlew \
             :app:testDebugUnitTest --tests "eu.kanade.tachiyomi.ui.reader.loader.HttpPageLoaderTest" \
-            :app:assembleRelease -Pdist=ci
+            :app:assembleRelease
 
       - name: Inject QNN-enabled JNI library, zipalign, and sign APK
         env:
