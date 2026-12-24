@@ -77,6 +77,20 @@ object SettingsReaderScreen : SearchableSettings {
                 title = stringResource(MR.strings.pref_load_ahead_only_over_wifi),
                 subtitle = stringResource(MR.strings.pref_load_ahead_only_over_wifi_summary),
             ),
+            Preference.PreferenceItem.ListPreference(
+                preference = readerPref.onlinePreloadPages,
+                entries = ReaderPreferences.OnlinePreloadPages.associateWith { size ->
+                    if (size == 0) {
+                        stringResource(MR.strings.reader_preload_entire_chapter)
+                    } else {
+                        stringResource(MR.strings.reader_preload_pages_value, size)
+                    }
+                },
+                title = stringResource(MR.strings.pref_online_preload_pages),
+                subtitleProvider = { value, entries ->
+                    stringResource(MR.strings.pref_online_preload_pages_summary, entries[value].orEmpty())
+                },
+            ),
             getDisplayGroup(readerPreferences = readerPref),
             getEInkGroup(readerPreferences = readerPref),
             getReadingGroup(readerPreferences = readerPref),

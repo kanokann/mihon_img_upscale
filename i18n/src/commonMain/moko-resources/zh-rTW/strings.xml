@@ -1047,4 +1047,7 @@
     <string name="cloud_sync_upload_conflict">遠端已有同名檔案時</string>
     <string name="cloud_sync_upload_conflict_skip">略過上傳</string>
     <string name="cloud_sync_upload_conflict_overwrite">用新上傳的檔案取代</string>
+    <string name="pref_online_preload_pages">線上預載入頁數</string>
+    <string name="pref_online_preload_pages_summary">未開啟圖像增強時：%1$s</string>
+    <string name="reader_preload_entire_chapter">整章</string>
 </resources>

@@ -49,6 +49,11 @@ class ReaderPreferences(
         true,
     )
 
+    val onlinePreloadPages: Preference<Int> = preferenceStore.getInt(
+        "pref_reader_online_preload_pages",
+        8,
+    )
+
     val flashOnPageChange: Preference<Boolean> = preferenceStore.getBoolean("pref_reader_flash", false)
 
     val flashDurationMillis: Preference<Int> = preferenceStore.getInt("pref_reader_flash_duration", MILLI_CONVERSION)
@@ -386,6 +391,8 @@ class ReaderPreferences(
         const val PAGER_VERTICAL_PADDING_MAX = 64
 
         const val MILLI_CONVERSION = 100
+
+        val OnlinePreloadPages = listOf(8, 16, 32, 64, 0)
 
         val TapZones = listOf(
             MR.strings.label_default,

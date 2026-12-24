@@ -225,18 +225,79 @@ class HttpPageLoaderTest {
         }
     }
 
-    private class Fixture {
+    @Test
+    fun `custom online preload expands prefetch window and concurrency when enhancement is off`() = runTest {
+        val fixture = Fixture(pageCount = 24)
+        fixture.preferences.onlinePreloadPages.set(16)
+        val loader = fixture.loader(StandardTestDispatcher(testScheduler), backgroundScope)
+        try {
+            loader.getPages()
+            runCurrent()
+            assertEquals(listOf(0, 1, 2, 3, 4, 5), fixture.started)
+
+            fixture.downloads.forEach { it.complete(Unit) }
+            runCurrent()
+            assertEquals((0..16).toSet(), fixture.started.toSet())
+        } finally {
+            loader.recycle()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `entire chapter online preload loads all pages only when enhancement is off`() = runTest {
+        val offFixture = Fixture(pageCount = 20)
+        offFixture.preferences.onlinePreloadPages.set(0)
+        offFixture.downloads.forEach { it.complete(Unit) }
+        val offLoader = offFixture.loader(StandardTestDispatcher(testScheduler), backgroundScope)
+        try {
+            offLoader.getPages()
+            runCurrent()
+            assertEquals((0..19).toSet(), offFixture.started.toSet())
+        } finally {
+            offLoader.recycle()
+            runCurrent()
+        }
+
+        val onFixture = Fixture(pageCount = 20, realCuganEnabled = true)
+        onFixture.preferences.onlinePreloadPages.set(0)
+        onFixture.downloads.forEach { it.complete(Unit) }
+        val onLoader = onFixture.loader(StandardTestDispatcher(testScheduler), backgroundScope)
+        try {
+            onLoader.getPages()
+            runCurrent()
+            assertEquals((0..8).toSet(), onFixture.started.toSet())
+        } finally {
+            onLoader.recycle()
+            runCurrent()
+        }
+    }
+
+    private class Fixture(
+        pageCount: Int = 12,
+        realCuganEnabled: Boolean = false,
+    ) {
         val chapter = ReaderChapter(Chapter.create().copy(id = 1, mangaId = 1))
         val started = mutableListOf<Int>()
         val cancelled = mutableListOf<Int>()
-        val downloads = List(12) { CompletableDeferred<Unit>() }
+        val downloads = List(pageCount) { CompletableDeferred<Unit>() }
         val cancellationGates = mutableMapOf<Int, CompletableDeferred<Unit>>()
         private val source = mockk<HttpSource>()
         private val cache = mockk<ChapterCache>(relaxed = true)
-        private val preferences = ReaderPreferences(InMemoryPreferenceStore())
+        val preferences = ReaderPreferences(
+            InMemoryPreferenceStore(
+                sequenceOf(
+                    InMemoryPreferenceStore.InMemoryPreference(
+                        "pref_realcugan_enabled",
+                        realCuganEnabled,
+                        false,
+                    ),
+                ),
+            ),
+        )
 
         init {
-            every { cache.getPageListFromCache(any()) } returns List(12) { index ->
+            every { cache.getPageListFromCache(any()) } returns List(pageCount) { index ->
                 Page(index, imageUrl = "https://images.example/$index.jpg")
             }
             every { cache.isImageInCache(any()) } returns false

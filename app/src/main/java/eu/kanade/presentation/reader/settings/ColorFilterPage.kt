@@ -28,6 +28,7 @@ import androidx.core.graphics.blue
 import androidx.core.graphics.green
 import androidx.core.graphics.red
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences.Companion.ColorFilterMode
+import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences.Companion.OnlinePreloadPages
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderSettingsViewModel
 import eu.kanade.tachiyomi.util.mediatek.MediaTekNpu
 import eu.kanade.tachiyomi.util.npu.NpuModelStatus
@@ -512,6 +513,25 @@ internal fun ColumnScope.ColorFilterPage(viewModel: ReaderSettingsViewModel) {
             label = stringResource(MR.strings.reader_show_processing_status),
             pref = viewModel.preferences.realCuganShowStatus(),
         )
+    } else {
+        val onlinePreloadPages by viewModel.preferences.onlinePreloadPages.collectAsState()
+        SettingsChipRow(stringResource(MR.strings.pref_online_preload_pages)) {
+            OnlinePreloadPages.map { size ->
+                FilterChip(
+                    selected = onlinePreloadPages == size,
+                    onClick = { viewModel.preferences.onlinePreloadPages.set(size) },
+                    label = {
+                        Text(
+                            if (size == 0) {
+                                stringResource(MR.strings.reader_preload_entire_chapter)
+                            } else {
+                                stringResource(MR.strings.reader_preload_pages_value, size)
+                            },
+                        )
+                    },
+                )
+            }
+        }
     }
 }
 

@@ -17,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -56,6 +57,16 @@ internal class HttpPageLoader(
     init {
         scope.launch {
             for (signal in scheduleSignal) scheduleLoads()
+        }
+        scope.launch {
+            merge(
+                preferences.onlinePreloadPages.changes(),
+                preferences.realCuganEnabled().changes(),
+            ).collect {
+                if (readerPages.isNotEmpty()) {
+                    scheduleSignal.trySend(Unit)
+                }
+            }
         }
     }
 
@@ -110,8 +121,28 @@ internal class HttpPageLoader(
     }
 
     private fun preloadWindow(): IntRange {
-        val ahead = if (canLoadAhead()) PAGES_AHEAD else LIMITED_PAGES_AHEAD
+        val ahead = effectivePagesAhead()
         return (selectedPageIndex - PAGES_BEHIND)..(selectedPageIndex + ahead)
+    }
+
+    private fun effectivePagesAhead(): Int {
+        if (!canLoadAhead()) return LIMITED_PAGES_AHEAD
+        if (preferences.realCuganEnabled().get()) return PAGES_AHEAD
+        val configured = preferences.onlinePreloadPages.get()
+        return if (configured <= 0) {
+            readerPages.lastIndex.coerceAtLeast(PAGES_AHEAD)
+        } else {
+            configured.coerceAtLeast(LIMITED_PAGES_AHEAD)
+        }
+    }
+
+    private fun effectiveConcurrentPreloads(): Int {
+        if (!canLoadAhead() || preferences.realCuganEnabled().get()) return CONCURRENT_PRELOADS
+        return if (preferences.onlinePreloadPages.get() == PAGES_AHEAD) {
+            CONCURRENT_PRELOADS
+        } else {
+            EXPANDED_CONCURRENT_PRELOADS
+        }
     }
 
     private fun scheduleLoads() = synchronized(downloadJobsLock) {
@@ -130,9 +161,10 @@ internal class HttpPageLoader(
             readerPages.getOrNull(selected.index - 2)?.let(::add)
             for (index in (selected.index + 3)..window.last) readerPages.getOrNull(index)?.let(::add)
         }
+        val maxConcurrentPreloads = effectiveConcurrentPreloads()
         for (page in plan) {
             val activePreloads = downloadJobs.count { (index, job) -> index != selected.index && job.isActive }
-            if (activePreloads >= CONCURRENT_PRELOADS) break
+            if (activePreloads >= maxConcurrentPreloads) break
             if (downloadJobs[page.index]?.isActive == true) continue
             launchLoadOnce(page)
         }
@@ -268,3 +300,4 @@ internal const val LIMITED_PAGES_AHEAD = 4
 internal const val PAGES_AHEAD = 8
 private const val PAGES_BEHIND = 2
 private const val CONCURRENT_PRELOADS = 2
+private const val EXPANDED_CONCURRENT_PRELOADS = 5

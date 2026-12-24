@@ -1318,4 +1318,7 @@
     <string name="cloud_sync_upload_conflict_skip">Skip upload</string>
     <string name="cloud_sync_upload_conflict_overwrite">Replace with the new upload</string>
     <string name="cloud_sync_upload_conflict_unverified">The existing cloud file could not be verified as a copy of this chapter.</string>
+    <string name="pref_online_preload_pages">Online preload pages</string>
+    <string name="pref_online_preload_pages_summary">When image enhancement is off: %1$s</string>
+    <string name="reader_preload_entire_chapter">Entire chapter</string>
 </resources>

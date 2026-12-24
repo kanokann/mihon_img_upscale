@@ -1155,4 +1155,7 @@
     <string name="cloud_sync_upload_conflict_skip">跳过上传</string>
     <string name="cloud_sync_upload_conflict_overwrite">用新上传的文件替换</string>
     <string name="cloud_sync_upload_conflict_unverified">无法确认云端同名文件与本地章节一致。</string>
+    <string name="pref_online_preload_pages">在线预加载页数</string>
+    <string name="pref_online_preload_pages_summary">未开启图像增强时：%1$s</string>
+    <string name="reader_preload_entire_chapter">整章</string>
 </resources>
